@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Clash Royale Lite (Improved)</title>
+<style>
+body {
+    margin: 0;
+    background: #222;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+}
+canvas {
+    border: 4px solid gold;
+    background: #87CEEB;
+}
+</style>
+</head>
+
+<body>
+<canvas id="game" width="1200" height="700"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const LANES = [200, 350, 500];
+
+let selectedUnit = "melee";
+
+const UNITS = {
+    melee:  { hp: 520, dmg: 65, range: 40, speed: 1.5, cost: 4 },
+    ranged: { hp: 360, dmg: 45, range: 190, speed: 1.2, cost: 5 },
+    tank:   { hp: 950, dmg: 55, range: 45, speed: 0.9, cost: 6 }
+};
+
+const game = {
+    playerHP: 1800,
+    enemyHP: 1800,
+    playerElixir: 10,
+    enemyElixir: 10,
+    units: [],
+    gameOver: false,
+    winner: null,
+    lastEnemyWave: 0
+};
+
+function createUnit(team, lane, type) {
+    return {
+        team,
+        lane,
+        type,
+        x: team === "player" ? 120 : 1080,
+        y: LANES[lane],
+        hp: UNITS[type].hp,
+        maxHP: UNITS[type].hp,
+        target: null,
+        cooldown: 0
+    };
+}
+
+/* ================= UPDATE ================= */
+function update() {
+    if (game.gameOver) return;
+
+    regenElixir();
+    enemyAI();
+
+    for (let u of game.units) {
+        const stats = UNITS[u.type];
+        u.cooldown = Math.max(0, u.cooldown - 1);
+
+        if (!u.target || u.target.hp <= 0) {
+            u.target = findTarget(u);
+        }
+
+        if (u.target) {
+            const dist = Math.abs(u.x - u.target.x);
+
+            if (dist <= stats.range) {
+                if (u.cooldown === 0) {
+                    u.target.hp -= stats.dmg;
+                    u.cooldown = 45;
+                }
+            } else {
+                u.x += u.team === "player" ? stats.speed : -stats.speed;
+            }
+        } else {
+            u.x += u.team === "player" ? stats.speed : -stats.speed;
+        }
+
+        checkTowerDamage(u);
+    }
+
+    game.units = game.units.filter(u => u.hp > 0);
+
+    if (game.playerHP <= 0) endGame("enemy");
+    if (game.enemyHP <= 0) endGame("player");
+}
+
+/* ================= TARGETING ================= */
+function findTarget(unit) {
+    let best = null;
+    let bestDist = Infinity;
+
+    for (let other of game.units) {
+        if (other.team !== unit.team && other.lane === unit.lane) {
+            const d = Math.abs(unit.x - other.x);
+            if (d < bestDist) {
+                bestDist = d;
+                best = other;
+            }
+        }
+    }
+    return best;
+}
+
+/* ================= TOWERS ================= */
+function checkTowerDamage(u) {
+    if (u.team === "player" && u.x >= 1080) {
+        if (u.cooldown === 0) {
+            game.enemyHP -= 70;
+            u.cooldown = 50;
+        }
+    }
+    if (u.team === "enemy" && u.x <= 120) {
+        if (u.cooldown === 0) {
+            game.playerHP -= 70;
+            u.cooldown = 50;
+        }
+    }
+}
+
+/* ================= ENEMY AI ================= */
+function enemyAI() {
+    const now = Date.now();
+    if (now - game.lastEnemyWave < 3000) return;
+
+    const wave = [
+        "melee",
+        Math.random() < 0.5 ? "ranged" : "melee",
+        Math.random() < 0.4 ? "tank" : null
+    ];
+
+    for (let type of wave) {
+        if (!type) continue;
+        const cost = UNITS[type].cost;
+        if (game.enemyElixir >= cost) {
+            const lane = Math.floor(Math.random() * 3);
+            game.units.push(createUnit("enemy", lane, type));
+            game.enemyElixir -= cost;
+        }
+    }
+
+    game.lastEnemyWave = now;
+}
+
+/* ================= ELIXIR ================= */
+function regenElixir() {
+    game.playerElixir = Math.min(10, game.playerElixir + 0.04);
+    game.enemyElixir = Math.min(10, game.enemyElixir + 0.04);
+}
+
+/* ================= DRAW ================= */
+function draw() {
+    ctx.clearRect(0, 0, 1200, 700);
+
+    ctx.fillStyle = "#228B22";
+    ctx.fillRect(0, 0, 1200, 140);
+    ctx.fillRect(0, 560, 1200, 140);
+
+    ctx.fillStyle = "#8B4513";
+    ctx.fillRect(500, 140, 200, 420);
+
+    drawTower(40, game.playerHP);
+    drawTower(1080, game.enemyHP);
+
+    for (let u of game.units) drawUnit(u);
+
+    drawUI();
+
+    if (game.gameOver) drawEnd();
+}
+
+function drawTower(x, hp) {
+    ctx.fillStyle = "#4169E1";
+    ctx.fillRect(x, 260, 80, 180);
+}
+
+function drawUnit(u) {
+    ctx.fillStyle =
+        u.type === "tank" ? "#0033aa" :
+        u.type === "ranged" ? "#00ccff" :
+        "#1E90FF";
+
+    if (u.team === "enemy") {
+        ctx.fillStyle =
+            u.type === "tank" ? "#aa2200" :
+            u.type === "ranged" ? "#ff9900" :
+            "#ff4500";
+    }
+
+    ctx.fillRect(u.x - 18, u.y - 25, 36, 50);
+
+    ctx.fillStyle = "red";
+    ctx.fillRect(u.x - 20, u.y - 35, 40, 6);
+    ctx.fillStyle = "lime";
+    ctx.fillRect(u.x - 20, u.y - 35, 40 * (u.hp / u.maxHP), 6);
+}
+
+function drawUI() {
+    ctx.fillStyle = "black";
+    ctx.font = "20px Arial";
+    ctx.fillText(`HP: ${Math.floor(game.playerHP)}`, 10, 30);
+    ctx.fillText(`Enemy HP: ${Math.floor(game.enemyHP)}`, 980, 30);
+    ctx.fillText(`Elixir: ${Math.floor(game.playerElixir)}`, 10, 60);
+    ctx.fillText(`Selected: ${selectedUnit.toUpperCase()} (1-3)`, 10, 90);
+}
+
+function drawEnd() {
+    ctx.fillStyle = "rgba(0,0,0,0.8)";
+    ctx.fillRect(0,0,1200,700);
+    ctx.fillStyle = "white";
+    ctx.font = "60px Arial";
+    ctx.textAlign = "center";
+    ctx.fillText(
+        game.winner === "player" ? "YOU WIN 🏆" : "YOU LOSE 💀",
+        600, 360
+    );
+    ctx.textAlign = "left";
+}
+
+/* ================= INPUT ================= */
+canvas.addEventListener("click", e => {
+    if (game.gameOver) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    if (x > 250) return;
+
+    const lane = Math.floor((y - 160) / 140);
+    if (lane < 0 || lane > 2) return;
+
+    const cost = UNITS[selectedUnit].cost;
+    if (game.playerElixir >= cost) {
+        game.units.push(createUnit("player", lane, selectedUnit));
+        game.playerElixir -= cost;
+    }
+});
+
+document.addEventListener("keydown", e => {
+    if (e.key === "1") selectedUnit = "melee";
+    if (e.key === "2") selectedUnit = "ranged";
+    if (e.key === "3") selectedUnit = "tank";
+});
+
+/* ================= END ================= */
+function endGame(winner) {
+    game.gameOver = true;
+    game.winner = winner;
+}
+
+function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
